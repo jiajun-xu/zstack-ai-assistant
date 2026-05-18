@@ -1,4 +1,6 @@
 // MCP Client — communicates with zstack-mcp-server via streamable-http (JSON-RPC 2.0)
+import { t } from './i18n.js';
+
 export class MCPClient {
   constructor(serverUrl = 'http://localhost:8000') {
     this._serverUrl = serverUrl.replace(/\/+$/, '');
@@ -44,7 +46,7 @@ export class MCPClient {
     try {
       return JSON.parse(text);
     } catch (e) {
-      throw new Error(`MCP 响应非合法 JSON: ${text.slice(0, 200)}`);
+      throw new Error(t('mcp.invalidJson', { text: text.slice(0, 200) }));
     }
   }
 
@@ -86,7 +88,7 @@ export class MCPClient {
   }
 
   async callTool(toolName, args) {
-    if (!this._enabled) throw new Error('MCP Server 未启用');
+    if (!this._enabled) throw new Error(t('mcp.notEnabled'));
     await this._initialize();
     const result = await this._post({
       jsonrpc: '2.0', id: Date.now(), method: 'tools/call',
@@ -107,9 +109,9 @@ export class MCPClient {
       this._initialized = false;
       this._sessionId = null;
       await this._initialize();
-      return { ok: true, message: 'MCP Server 连接成功' };
+      return { ok: true, message: t('mcp.connectionSuccess') };
     } catch (e) {
-      return { ok: false, message: `连接失败: ${e.message}` };
+      return { ok: false, message: t('common.connectionFailed', { message: e.message }) };
     }
   }
 }

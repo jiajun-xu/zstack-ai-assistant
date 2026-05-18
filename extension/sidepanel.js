@@ -2,6 +2,7 @@ import { ZStackClient } from './lib/zstack.js';
 import { ICONS } from './icons.js';
 import { LLMEngine } from './lib/llm.js';
 import { MCPClient } from './lib/mcp-client.js';
+import { applyI18n, getLocale, setLocale, t } from './lib/i18n.js';
 
 const zstack = new ZStackClient();
 const llm = new LLMEngine();
@@ -75,6 +76,10 @@ let environments = [];  // 环境列表
 let currentEnvId = null;  // 当前选中环境 ID
 let currentUsage = null;  // 当前任务的 token 消耗
 sessionUsage = { prompt: 0, completion: 0, total: 0, estimated: false };  // 会话累计 token 消耗
+let currentLocale = getLocale();
+
+const CHECK_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>';
+const SETTINGS_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>';
 
 // 应用主题
 function applyTheme(theme) {
@@ -82,6 +87,23 @@ function applyTheme(theme) {
     document.documentElement.removeAttribute('data-theme');
   } else {
     document.documentElement.setAttribute('data-theme', theme);
+  }
+}
+
+function applyLanguage({ rebuildWelcome = true } = {}) {
+  setLocale(currentLocale);
+  applyI18n();
+  const languageSelect = document.getElementById('language-select');
+  if (languageSelect) languageSelect.value = currentLocale;
+  updateModeButton();
+  updateModelPlaceholder();
+  renderEnvSelector();
+  configureLLM();
+
+  if (rebuildWelcome && chatArea?.querySelector('.welcome-msg')) {
+    chatArea.innerHTML = buildWelcomeHTML();
+    bindQuickButtons();
+    checkSetupGuide();
   }
 }
 
@@ -113,12 +135,21 @@ async function loadSettings() {
     'initialized', 'queryMode',
     'environments', 'currentEnvId',
     'themeColor',
+    'language',
     'mcpEnabled', 'mcpServerUrl'
   ]);
+
+  currentLocale = data.language || 'zh-CN';
+  setLocale(currentLocale);
+  applyI18n();
+  const languageSelect = document.getElementById('language-select');
+  if (languageSelect) languageSelect.value = currentLocale;
 
   // 加载主题
   const theme = data.themeColor || 'system';
   applyTheme(theme);
+  const themeSelect = document.getElementById('theme-color');
+  if (themeSelect) themeSelect.value = theme;
 
   // 从存储加载环境列表
   environments = data.environments || [];
@@ -140,13 +171,15 @@ async function loadSettings() {
       llmApiKey: '',
       llmModel: '',
       queryMode: 'compact',
-      themeColor: 'system'
+      themeColor: 'system',
+      language: currentLocale
     });
     data.llmProvider = 'openai';
     data.llmBaseUrl = '';
     data.llmApiKey = '';
     data.llmModel = '';
     data.themeColor = 'system';
+    data.language = currentLocale;
     // First time: show settings panel to guide user
     settingsPanel.classList.remove('hidden');
     // Switch to LLM tab
@@ -216,18 +249,20 @@ function setupEventListeners() {
 
   document.getElementById('btn-save-theme').addEventListener('click', async () => {
     const theme = document.getElementById('theme-color').value;
-    await chrome.storage.local.set({ themeColor: theme });
+    currentLocale = document.getElementById('language-select')?.value || currentLocale;
+    await chrome.storage.local.set({ themeColor: theme, language: currentLocale });
     applyTheme(theme);
-    showMessage(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg> 主题已保存`);
+    applyLanguage();
+    showMessage(`${CHECK_ICON} ${t('settings.themeSaved')}`);
     settingsPanel.classList.add('hidden');
   });
 
   // 导出配置
   document.getElementById('btn-export-config').addEventListener('click', async () => {
-    const password = prompt('请设置导出密码（用于加密敏感信息，导入时需要）：');
+    const password = prompt(t('config.export.passwordPrompt'));
     if (!password) return;
     if (password.length < 4) {
-      showError('密码至少 4 个字符');
+      showError(t('config.export.passwordTooShort'));
       return;
     }
     const data = await chrome.storage.local.get([
@@ -258,6 +293,7 @@ function setupEventListeners() {
       llmModel: data.llmModel,
       currentEnvId: data.currentEnvId,
       themeColor: data.themeColor || 'system',
+      language: currentLocale,
       queryMode: data.queryMode || 'compact',
       mcpEnabled: data.mcpEnabled || false,
       mcpServerUrl: data.mcpServerUrl || ''
@@ -269,7 +305,7 @@ function setupEventListeners() {
     a.download = `zstack-ai-config-${new Date().toISOString().slice(0,10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    showMessage(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg> 配置已导出（AES-256-GCM 加密）`);
+    showMessage(`${CHECK_ICON} ${t('config.export.success')}`);
   });
 
   // 导入配置
@@ -284,7 +320,7 @@ function setupEventListeners() {
       const text = await file.text();
       const config = JSON.parse(text);
       if (!config.version) {
-        showError('无效的配置文件格式');
+        showError(t('config.import.invalid'));
         return;
       }
       // 解密敏感信息
@@ -292,11 +328,11 @@ function setupEventListeners() {
       if (config._encrypted) {
         if (config.encryption === 'aes-256-gcm') {
           // v1.3+ AES-GCM 加密，需要密码
-          const password = prompt('请输入导出时设置的密码：');
+          const password = prompt(t('config.import.passwordPrompt'));
           if (!password) return;
           decrypted = await decryptConfig(config._encrypted, password);
           if (!decrypted) {
-            showError('密码错误，无法解密配置');
+            showError(t('config.import.badPassword'));
             e.target.value = '';
             return;
           }
@@ -313,6 +349,7 @@ function setupEventListeners() {
         environments: decrypted?.environments || [],
         currentEnvId: config.currentEnvId,
         themeColor: config.themeColor,
+        language: config.language || currentLocale,
         queryMode: config.queryMode,
         mcpEnabled: config.mcpEnabled || false,
         mcpServerUrl: config.mcpServerUrl || ''
@@ -320,9 +357,9 @@ function setupEventListeners() {
       await chrome.storage.local.set(settings);
       // 重新加载
       await loadSettings();
-      showMessage(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg> 配置已导入，配置已更新`);
+      showMessage(`${CHECK_ICON} ${t('config.import.success')}`);
     } catch (err) {
-      showError(`导入失败: ${err.message}`);
+      showError(t('config.import.failed', { message: err.message }));
     }
     e.target.value = '';
   });
@@ -429,12 +466,12 @@ function buildWelcomeHTML() {
       <div id="setup-guide" class="setup-guide">
         <div class="setup-guide-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg></div>
         <div class="setup-guide-text">
-          <p>首次使用，请先完成配置：</p>
+          <p>${t('welcome.setup.title')}</p>
           <ol>
-            ${!endpoint ? '<li>配置 ZStack API 连接地址</li>' : ''}
-            ${!apiKey ? '<li>配置 AI 模型 API Key</li>' : ''}
+            ${!endpoint ? `<li>${t('welcome.setup.endpoint')}</li>` : ''}
+            ${!apiKey ? `<li>${t('welcome.setup.apiKey')}</li>` : ''}
           </ol>
-          <p>点击右上角 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg> 打开设置</p>
+          <p>${t('welcome.setup.openSettings', { icon: SETTINGS_ICON })}</p>
         </div>
       </div>`;
   } else {
@@ -444,22 +481,22 @@ function buildWelcomeHTML() {
   return `
     <div class="welcome-msg">
       <div class="welcome-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M7 14l5-5 5 5z"/></svg></div>
-      <h2>ZStack AI 运维助手</h2>
-      <p class="welcome-sub">用自然语言管理你的云平台</p>
+      <h2>${t('welcome.title')}</h2>
+      <p class="welcome-sub">${t('welcome.subtitle')}</p>
       ${guideHTML}
       <div class="welcome-features">
-        <div class="feature-item"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-8 12.5v-9l6 4.5-6 4.5z"/></svg> 查询资源状态</div>
-        <div class="feature-item"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M7 14l5-5 5 5z"/></svg> 创建和管理云主机</div>
-        <div class="feature-item"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg> ZQL 智能查询</div>
-        <div class="feature-item"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-8 12.5v-9l6 4.5-6 4.5z"/></svg> 全量数据导出</div>
+        <div class="feature-item"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-8 12.5v-9l6 4.5-6 4.5z"/></svg> ${t('welcome.feature.status')}</div>
+        <div class="feature-item"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M7 14l5-5 5 5z"/></svg> ${t('welcome.feature.vm')}</div>
+        <div class="feature-item"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg> ${t('welcome.feature.zql')}</div>
+        <div class="feature-item"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-8 12.5v-9l6 4.5-6 4.5z"/></svg> ${t('welcome.feature.export')}</div>
       </div>
       <div class="quick-actions">
-        <button class="quick-btn" data-msg="查看所有云主机"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-8 12.5v-9l6 4.5-6 4.5z"/></svg> 查看云主机</button>
-        <button class="quick-btn" data-msg="查看物理主机状态"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M20 18c1.1 0 1.99-.9 1.99-2L22 6c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2H0v2h24v-2h-4zM4 6h16v10H4V6z"/></svg> 物理主机</button>
-        <button class="quick-btn" data-msg="查看可用镜像"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/></svg> 可用镜像</button>
-        <button class="quick-btn" data-msg="查看网络列表"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg> 网络列表</button>
-        <button class="quick-btn" data-msg="查看存储状态"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M2 20h20v-4H2v4zm2-3h2v2H4v-2zM2 4v4h20V4H2zm4 3H4V5h2v2zm-4 7h20v-4H2v4zm2-3h2v2H4v-2z"/></svg> 存储状态</button>
-        <button class="quick-btn" data-msg="查看负载均衡"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M4 8h4V4H4v4zm6 12h4v-4h-4v4zm-6 0h4v-4H4v4zm0-6h4v-4H4v4zm6 0h4v-4h-4v4zm6-10v4h4V4h-4zm-6 4h4V4h-4v4zm6 6h4v-4h-4v4zm0 6h4v-4h-4v4z"/></svg> 负载均衡</button>
+        <button class="quick-btn" data-msg="${t('welcome.quick.vm.msg')}"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-8 12.5v-9l6 4.5-6 4.5z"/></svg> ${t('welcome.quick.vm')}</button>
+        <button class="quick-btn" data-msg="${t('welcome.quick.host.msg')}"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M20 18c1.1 0 1.99-.9 1.99-2L22 6c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2H0v2h24v-2h-4zM4 6h16v10H4V6z"/></svg> ${t('welcome.quick.host')}</button>
+        <button class="quick-btn" data-msg="${t('welcome.quick.image.msg')}"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/></svg> ${t('welcome.quick.image')}</button>
+        <button class="quick-btn" data-msg="${t('welcome.quick.network.msg')}"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg> ${t('welcome.quick.network')}</button>
+        <button class="quick-btn" data-msg="${t('welcome.quick.storage.msg')}"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M2 20h20v-4H2v4zm2-3h2v2H4v-2zM2 4v4h20V4H2zm4 3H4V5h2v2zm-4 7h20v-4H2v4zm2-3h2v2H4v-2z"/></svg> ${t('welcome.quick.storage')}</button>
+        <button class="quick-btn" data-msg="${t('welcome.quick.lb.msg')}"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M4 8h4V4H4v4zm6 12h4v-4h-4v4zm-6 0h4v-4H4v4zm0-6h4v-4H4v4zm6 0h4v-4h-4v4zm6-10v4h4V4h-4zm-6 4h4V4h-4v4zm6 6h4v-4h-4v4zm0 6h4v-4h-4v4z"/></svg> ${t('welcome.quick.lb')}</button>
       </div>
     </div>`;
 }
@@ -467,10 +504,10 @@ function buildWelcomeHTML() {
 function updateModeButton() {
   const btn = document.getElementById('btn-mode');
   if (queryMode === 'full') {
-    btn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-8 12.5v-9l6 4.5-6 4.5z"/></svg> 全量';
+    btn.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-8 12.5v-9l6 4.5-6 4.5z"/></svg> ${t('mode.full')}`;
     btn.classList.add('full-mode');
   } else {
-    btn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M7 14l5-5 5 5z"/></svg> 精简';
+    btn.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M7 14l5-5 5 5z"/></svg> ${t('mode.compact')}`;
     btn.classList.remove('full-mode');
   }
 }
@@ -522,7 +559,7 @@ function updateModelPlaceholder() {
   });
   const customOpt = document.createElement('option');
   customOpt.value = '__custom__';
-  customOpt.textContent = '自定义...';
+  customOpt.textContent = t('common.custom');
   modelSelect.appendChild(customOpt);
 
   const currentVal = modelInput.value.trim();
@@ -538,31 +575,31 @@ function updateModelPlaceholder() {
     modelInput.style.display = modelSelect.value === '__custom__' ? '' : 'none';
   }
 
-  modelInput.placeholder = PROVIDER_DEFAULTS[provider] || '输入模型名';
+  modelInput.placeholder = PROVIDER_DEFAULTS[provider] || t('common.modelName.placeholder');
 }
 
 // --- ZStack Connection ---
 async function connectZStack() {
   const platform = document.getElementById('platform-type').value;
-  const envName = document.getElementById('env-name').value || `环境 ${environments.length + 1}`;
+  const envName = document.getElementById('env-name').value || t('env.defaultName', { index: environments.length + 1 });
   const endpoint = document.getElementById('zstack-endpoint').value.trim();
   const account = document.getElementById('zstack-account').value.trim();
   const password = document.getElementById('zstack-password').value;
 
   if (!endpoint || !account || !password) {
-    showError('请填写完整的连接信息');
+    showError(t('zstack.fillConnection'));
     return;
   }
 
-  setStatus('connecting', '连接中...');
+  setStatus('connecting', t('status.connecting'));
 
   // 请求访问目标主机的权限（optional_host_permissions）
   try {
     const origin = new URL(endpoint).origin + '/*';
     const granted = await chrome.permissions.request({ origins: [origin] });
     if (!granted) {
-      setStatus('disconnected', '权限被拒绝');
-      showError('需要授权访问 ZStack API 地址，请在弹窗中允许');
+      setStatus('disconnected', t('status.permissionDenied'));
+      showError(t('zstack.permissionRequired'));
       return;
     }
   } catch (permErr) {
@@ -574,13 +611,13 @@ async function connectZStack() {
   try {
     zstack.configure(endpoint);
     await zstack.login(account, password);
-    setStatus('connected', `已连接 ${endpoint}`);
+    setStatus('connected', t('status.connected', { endpoint }));
     configureLLM();
     settingsPanel.classList.add('hidden');
     checkSetupGuide();
   } catch (e) {
-    setStatus('disconnected', '连接失败');
-    showError(`连接失败: ${e.message || e}`);
+    setStatus('disconnected', t('status.failed'));
+    showError(t('zstack.connectionFailed', { message: e.message || e }));
     return;  // 连接失败，不保存
   }
 
@@ -590,12 +627,12 @@ async function connectZStack() {
     // 已有该环境，更新配置并提示
     environments[existingIdx] = { platform, name: envName, endpoint, account, password };
     currentEnvId = existingIdx;
-    showMessage(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg> 已更新环境配置: ${envName}`);
+    showMessage(`${CHECK_ICON} ${t('env.updated', { name: envName })}`);
   } else {
     // 新增环境
     environments.push({ platform, name: envName, endpoint, account, password });
     currentEnvId = environments.length - 1;
-    showMessage(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg> 已保存环境: ${envName}`);
+    showMessage(`${CHECK_ICON} ${t('env.saved', { name: envName })}`);
   }
   
   await chrome.storage.local.set({ 
@@ -617,7 +654,7 @@ function configureLLM() {
   const modelInput = document.getElementById('llm-model').value.trim();
   const model = (modelSelect === '__custom__' ? modelInput : modelSelect) || PROVIDER_DEFAULTS[provider];
 
-  llm.configure({ apiKey, baseUrl, provider, model, zstackClient: zstack, queryMode, mcpClient });
+  llm.configure({ apiKey, baseUrl, provider, model, zstackClient: zstack, queryMode, mcpClient, locale: currentLocale });
 
   if (statusModel) statusModel.textContent = model ? `· ${model}` : '';
 }
@@ -660,7 +697,7 @@ function setupMCPEventListeners() {
     await chrome.storage.local.set({ mcpEnabled: enabled, mcpServerUrl: url });
     applyMcpState(enabled, url);
     if (mcpStatus) {
-      mcpStatus.textContent = enabled ? 'MCP 已启用' : 'MCP 已禁用';
+      mcpStatus.textContent = enabled ? t('mcp.enabled') : t('mcp.disabled');
       mcpStatus.style.color = enabled ? 'var(--color-success, #22c55e)' : 'var(--text-secondary)';
     }
   });
@@ -679,7 +716,7 @@ function setupMCPEventListeners() {
       const origin = new URL(url).origin + '/*';
       await chrome.permissions.request({ origins: [origin] });
     } catch { /* ignore */ }
-    mcpStatus.textContent = '正在测试连接...';
+    mcpStatus.textContent = t('mcp.testing');
     mcpStatus.style.color = '';
     const testClient = new MCPClient(url);
     const result = await testClient.testConnection();
@@ -690,7 +727,7 @@ function setupMCPEventListeners() {
       const enabled = true;
       await chrome.storage.local.set({ mcpEnabled: enabled, mcpServerUrl: url });
       applyMcpState(enabled, url);
-      mcpStatus.textContent += ' — 已自动启用';
+      mcpStatus.textContent += t('mcp.autoEnabled');
     }
   });
 }
@@ -707,18 +744,18 @@ async function sendMessage() {
   if (!text || isProcessing) return;
 
   if (!zstack.isLoggedIn()) {
-    showError(`请先连接 ZStack（点击 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg> 配置）`);
+    showError(t('zstack.connectFirst', { icon: SETTINGS_ICON }));
     return;
   }
   if (!llm.apiKey) {
-    showError(`请先配置 AI 模型 API Key（点击 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg> 配置）`);
+    showError(t('llm.configureApiKey', { icon: SETTINGS_ICON }));
     return;
   }
 
   const welcome = chatArea.querySelector('.welcome-msg');
   if (welcome) welcome.remove();
 
-  const now = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+  const now = new Date().toLocaleTimeString(currentLocale, { hour: '2-digit', minute: '2-digit' });
   appendMessage('user', text, now);
   chatHistory.push({ role: 'user', text, time: now });
 
@@ -749,7 +786,7 @@ async function sendMessage() {
           thinkingEl.className = 'message assistant';
           thinkingEl.innerHTML = `<div class="message-bubble thinking-bubble">
             <details class="thinking-block" open>
-              <summary><span class="thinking-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 17h-2v-2h2v2zm2.07-7.75l-.9.92C13.45 12.9 13 13.5 13 15h-2v-.5c0-1.1.45-2.1 1.17-2.83l1.24-1.26c.37-.36.59-.86.59-1.41 0-1.1-.9-2-2-2s-2 .9-2 2H8c0-2.21 1.79-4 4-4s4 1.79 4 4c0 .88-.36 1.68-.93 2.25z"/></svg></span> 思考中...</summary>
+              <summary><span class="thinking-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 17h-2v-2h2v2zm2.07-7.75l-.9.92C13.45 12.9 13 13.5 13 15h-2v-.5c0-1.1.45-2.1 1.17-2.83l1.24-1.26c.37-.36.59-.86.59-1.41 0-1.1-.9-2-2-2s-2 .9-2 2H8c0-2.21 1.79-4 4-4s4 1.79 4 4c0 .88-.36 1.68-.93 2.25z"/></svg></span> ${t('thinking.inProgress')}</summary>
               <div class="thinking-content"></div>
             </details>
           </div>`;
@@ -767,7 +804,7 @@ async function sendMessage() {
           const details = thinkingEl.querySelector('details');
           if (details) {
             details.removeAttribute('open');
-            details.querySelector('summary').innerHTML = `<span class="thinking-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 17h-2v-2h2v2zm2.07-7.75l-.9.92C13.45 12.9 13 13.5 13 15h-2v-.5c0-1.1.45-2.1 1.17-2.83l1.24-1.26c.37-.36.59-.86.59-1.41 0-1.1-.9-2-2-2s-2 .9-2 2H8c0-2.21 1.79-4 4-4s4 1.79 4 4c0 .88-.36 1.68-.93 2.25z"/></svg></span> 思考完成 <span class="thinking-chars">${thinkingText.length}字</span>`;
+            details.querySelector('summary').innerHTML = `<span class="thinking-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 17h-2v-2h2v2zm2.07-7.75l-.9.92C13.45 12.9 13 13.5 13 15h-2v-.5c0-1.1.45-2.1 1.17-2.83l1.24-1.26c.37-.36.59-.86.59-1.41 0-1.1-.9-2-2-2s-2 .9-2 2H8c0-2.21 1.79-4 4-4s4 1.79 4 4c0 .88-.36 1.68-.93 2.25z"/></svg></span> ${t('thinking.done')} <span class="thinking-chars">${t('thinking.chars', { count: thinkingText.length })}</span>`;
           }
           thinkingEl = null;
         }
@@ -805,7 +842,7 @@ async function sendMessage() {
         const details = event.toolDetails || event.tools.map(t => t.replace(/_/g, ' '));
         const elapsed = ((Date.now() - responseStartTime) / 1000).toFixed(0);
         const detailsHtml = details.map(d => `<div class="tool-detail-item">→ ${escapeHtml(d)}</div>`).join('');
-        toolIndicator.innerHTML = `<div class="message-bubble tool-progress"><div class="tool-spinner"></div><div class="tool-details"><div class="tool-round">第${event.round}轮调用 (${elapsed}s)</div>${detailsHtml}</div></div>`;
+        toolIndicator.innerHTML = `<div class="message-bubble tool-progress"><div class="tool-spinner"></div><div class="tool-details"><div class="tool-round">${t('tool.round', { round: event.round, elapsed })}</div>${detailsHtml}</div></div>`;
         chatArea.appendChild(toolIndicator);
         scrollToBottom();
       }
@@ -847,11 +884,11 @@ async function sendMessage() {
     
     // 显示 token 消耗统计（精简版）
     const isEst = currentUsage?.estimated;
-    const reason = isEst ? (currentUsage?.total_tokens ? ' (流式)' : ' (API无返回)') : '';
+    const reason = isEst ? (currentUsage?.total_tokens ? t('token.streamingReason') : t('token.noUsageReason')) : '';
     const usageIndicator = document.createElement('div');
     usageIndicator.className = 'message assistant';
     usageIndicator.innerHTML = `<div class="message-bubble token-stats">
-      📊 Token: ${currentUsage?.total_tokens || 0}${reason} | 累计 Token: ${sessionUsage.total}
+      ${t('token.stats', { current: currentUsage?.total_tokens || 0, reason, total: sessionUsage.total })}
     </div>`;
     chatArea.appendChild(usageIndicator);
     scrollToBottom();
@@ -861,9 +898,9 @@ async function sendMessage() {
     if (typingEl.parentNode) typingEl.remove();
     if (toolIndicator?.parentNode) toolIndicator.remove();
 
-    if (e.name === 'AbortError' || (e.message && e.message.includes('已停止'))) {
+    if (e.name === 'AbortError' || (e.message && (e.message.includes('已停止') || e.message.includes(t('llm.stopped'))))) {
       // 用户主动停止 — 保存已有内容，不显示错误
-      const partial = accumulatedText || '已停止生成。';
+      const partial = accumulatedText || t('llm.stopped');
       if (!assistantBubble && partial.trim()) {
         assistantBubble = appendMessage('assistant', partial, now);
       } else if (assistantBubble) {
@@ -873,16 +910,16 @@ async function sendMessage() {
       chatHistory.push({ role: 'assistant', text: stripThinkTags(partial), time: now });
       saveChatHistory();
     } else {
-      let errorMsg = e.message || '未知错误';
+      let errorMsg = e.message || t('common.unknownError');
       if (errorMsg.includes('Failed to fetch') || errorMsg.includes('NetworkError') || errorMsg.includes('net::ERR')) {
-        errorMsg = '网络连接失败，请检查 ZStack 服务是否可用';
+        errorMsg = t('llm.networkFailed');
       } else if (errorMsg.includes('timeout') || errorMsg.includes('Timeout')) {
-        errorMsg = '请求超时，请稍后重试';
+        errorMsg = t('llm.requestTimeout');
       } else if (errorMsg.includes('session') || errorMsg.includes('401') || errorMsg.includes('login') || errorMsg.includes('OAuth')) {
-        showError('会话已过期，正在重新连接...');
+        showError(t('status.sessionExpired'));
         try {
           await connectZStack();
-          showError('已重连，请重新发送');
+          showError(t('status.reconnectedResend'));
           isProcessing = false;
           setStopButtonVisible(false);
           input.disabled = false;
@@ -891,7 +928,7 @@ async function sendMessage() {
           scrollToBottom();
           return;
         } catch (re) {
-          errorMsg = '会话过期，重连失败: ' + re.message;
+          errorMsg = t('llm.sessionReconnectFailed', { message: re.message });
         }
       }
       lastFailedMsg = text;
@@ -920,7 +957,7 @@ function appendMessage(role, text, time) {
   avatar.innerHTML = role === 'user' ? '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>' : '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M7 14l5-5 5 5z"/></svg>';
   header.appendChild(avatar);
   const label = document.createElement('span');
-  label.textContent = role === 'user' ? '你' : 'AI 助手';
+  label.textContent = role === 'user' ? t('common.user') : t('common.assistant');
   header.appendChild(label);
   div.appendChild(header);
 
@@ -939,12 +976,13 @@ function appendMessage(role, text, time) {
   if (role === 'assistant') {
     const copyBtn = document.createElement('button');
     copyBtn.className = 'msg-action-btn';
-    copyBtn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg> 复制';
+    const copyIcon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>';
+    copyBtn.innerHTML = `${copyIcon} ${t('common.copy')}`;
     copyBtn.addEventListener('click', () => {
       const raw = text || bubble.textContent;
       navigator.clipboard.writeText(raw).then(() => {
-        copyBtn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg> 已复制';
-        setTimeout(() => copyBtn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg> 复制', 1500);
+        copyBtn.innerHTML = `${CHECK_ICON} ${t('common.copied')}`;
+        setTimeout(() => copyBtn.innerHTML = `${copyIcon} ${t('common.copy')}`, 1500);
       });
     });
     actions.appendChild(copyBtn);
@@ -966,7 +1004,7 @@ function appendTyping() {
   const div = document.createElement('div');
   div.className = 'message assistant';
   div.innerHTML = `
-    <div class="msg-header"><span class="msg-avatar"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M7 14l5-5 5 5z"/></svg></span><span>AI 助手</span></div>
+    <div class="msg-header"><span class="msg-avatar"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M7 14l5-5 5 5z"/></svg></span><span>${t('common.assistant')}</span></div>
     <div class="message-bubble"><div class="typing"><span></span><span></span><span></span></div></div>`;
   chatArea.appendChild(div);
   scrollToBottom();
@@ -994,7 +1032,7 @@ function showError(msg) {
 function showErrorWithRetry(msg) {
   const div = document.createElement('div');
   div.className = 'error-msg error-with-retry';
-  div.innerHTML = `<span>${escapeHtml(msg)}</span><button class="retry-btn">🔄 重试</button>`;
+  div.innerHTML = `<span>${escapeHtml(msg)}</span><button class="retry-btn">🔄 ${t('common.retry')}</button>`;
   div.querySelector('.retry-btn').addEventListener('click', () => {
     div.remove();
     if (lastFailedMsg) {
@@ -1009,17 +1047,17 @@ function showErrorWithRetry(msg) {
 
 function exportConversation() {
   if (chatHistory.length === 0) {
-    showError('没有对话可导出');
+    showError(t('export.empty'));
     return;
   }
   const lines = chatHistory.map(m => {
-    const prefix = m.role === 'user' ? '🧑 用户' : '🤖 助手';
+    const prefix = m.role === 'user' ? t('export.user') : t('export.assistant');
     const time = m.time ? ` [${m.time}]` : '';
     const body = stripThinkTags(m.text || '').trim();
     return `### ${prefix}${time}\n\n${body}\n`;
   });
   const envInfo = document.getElementById('zstack-endpoint')?.value?.trim();
-  const header = `# ZStack AI 对话记录\n\n> 导出时间: ${new Date().toLocaleString('zh-CN')}${envInfo ? '  \n> 环境: ' + envInfo : ''}\n`;
+  const header = `${t('export.title')}\n\n> ${t('export.time')}: ${new Date().toLocaleString(currentLocale)}${envInfo ? `  \n> ${t('export.env')}: ${envInfo}` : ''}\n`;
   const content = `${header}\n---\n\n${lines.join('\n---\n\n')}`;
   const blob = new Blob([content], { type: 'text/markdown' });
   const url = URL.createObjectURL(blob);
@@ -1086,7 +1124,7 @@ init();
 
 function renderEnvSelector() {
   const select = document.getElementById('env-select');
-  select.innerHTML = '<option value="">+ 添加环境</option>';
+  select.innerHTML = `<option value="">${t('env.add')}</option>`;
   
   environments.forEach((env, index) => {
     const option = document.createElement('option');
@@ -1099,7 +1137,7 @@ function renderEnvSelector() {
   // 显示当前环境名
   const envName = currentEnvId !== null && environments[currentEnvId] 
     ? environments[currentEnvId].name 
-    : '未选择环境';
+    : t('env.noneSelected');
   document.getElementById('status-text').textContent = envName;
 }
 
@@ -1119,7 +1157,7 @@ function setupEnvEventListeners() {
       document.getElementById('zstack-password').value = '';
       document.getElementById('platform-type').value = 'zstack';
       currentEnvId = null;
-      setStatus('disconnected', '请添加环境');
+      setStatus('disconnected', t('env.addPrompt'));
     } else {
       // 选中已有环境 - 加载配置并自动连接
       currentEnvId = idx;
@@ -1132,11 +1170,11 @@ function setupEnvEventListeners() {
         document.getElementById('zstack-password').value = env.password || '';
         
         // 自动连接
-        setStatus('connecting', '连接中...');
+        setStatus('connecting', t('status.connecting'));
         try {
           zstack.configure(env.endpoint);
           await zstack.login(env.account, env.password);
-          setStatus('connected', `已连接 ${env.endpoint}`);
+          setStatus('connected', t('status.connected', { endpoint: env.endpoint }));
           
           // 清空对话历史
           llm.clearHistory();
@@ -1144,10 +1182,10 @@ function setupEnvEventListeners() {
           chrome.storage.local.set({ chatHistory: [] });
           
           configureLLM();
-          showMessage(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg> 已切换到环境: ${env.name}`);
+          showMessage(`${CHECK_ICON} ${t('env.switched', { name: env.name })}`);
         } catch (err) {
-          setStatus('disconnected', '连接失败');
-          showError(`连接失败: ${err.message}`);
+          setStatus('disconnected', t('status.failed'));
+          showError(t('zstack.connectionFailed', { message: err.message }));
         }
       }
     }
@@ -1159,7 +1197,7 @@ function setupEnvEventListeners() {
   btnAddEnv?.addEventListener('click', () => {
     currentEnvId = null;  // 标记为新增模式
     document.getElementById('env-select').value = '';
-    setStatus('disconnected', '请配置新环境');
+    setStatus('disconnected', t('env.newPrompt'));
     // 打开设置面板
     settingsPanel.classList.remove('hidden');
     document.querySelectorAll('.settings-tab').forEach(t => t.classList.remove('active'));
@@ -1172,11 +1210,11 @@ function setupEnvEventListeners() {
   const btnDeleteEnv = document.getElementById('btn-delete-env');
   btnDeleteEnv?.addEventListener('click', async () => {
     if (currentEnvId === null || currentEnvId === undefined || !environments[currentEnvId]) {
-      showError('请先选择要删除的环境');
+      showError(t('env.selectDeleteFirst'));
       return;
     }
     const envName = environments[currentEnvId].name;
-    if (!confirm(`确定要删除环境 "${envName}" 吗？`)) {
+    if (!confirm(t('env.deleteConfirm', { name: envName }))) {
       return;
     }
     environments.splice(currentEnvId, 1);
@@ -1193,8 +1231,8 @@ function setupEnvEventListeners() {
     document.getElementById('zstack-endpoint').value = '';
     document.getElementById('zstack-account').value = 'admin';
     document.getElementById('zstack-password').value = '';
-    setStatus('disconnected', '环境已删除');
-    showMessage(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg> 环境已删除`);
+    setStatus('disconnected', t('env.deletedStatus'));
+    showMessage(`${CHECK_ICON} ${t('env.deleted')}`);
   });
   
   // AI 模型配置按钮

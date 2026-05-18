@@ -1,6 +1,7 @@
 // LLM Engine with ZStack Full API Coverage + Streaming Support
 import { PlaybookEngine } from './playbooks.js';
 import { WorkflowEngine } from './workflow-engine.js';
+import { t } from './i18n.js';
 
 export class LLMEngine {
   constructor() {
@@ -11,12 +12,13 @@ export class LLMEngine {
     this.messages = [];
     this.zstackClient = null;
     this.queryMode = 'compact';
+    this.locale = 'zh-CN';
     this._abortController = null;
     this.playbookEngine = new PlaybookEngine();
     this.workflowEngine = new WorkflowEngine();
   }
 
-  configure({ apiKey, baseUrl, provider, model, zstackClient, queryMode, mcpClient }) {
+  configure({ apiKey, baseUrl, provider, model, zstackClient, queryMode, mcpClient, locale }) {
     if (apiKey !== undefined) this.apiKey = apiKey;
     if (baseUrl !== undefined) this.baseUrl = baseUrl;
     if (provider) this.provider = provider;
@@ -24,6 +26,7 @@ export class LLMEngine {
     if (zstackClient) this.zstackClient = zstackClient;
     if (queryMode) this.queryMode = queryMode;
     if (mcpClient !== undefined) this.mcpClient = mcpClient;
+    if (locale) this.locale = locale;
 
     // Validate model is configured
     if (!this.model) {
@@ -46,7 +49,8 @@ export class LLMEngine {
       : QUERY_MODE_COMPACT;
     const mcpAddon = this.mcpClient?.enabled ? MCP_PROMPT_ENABLED : MCP_PROMPT_DISABLED;
     const playbookAddon = this.playbookEngine.generatePromptAddon();
-    return SYSTEM_PROMPT_BASE + '\n' + modeInstructions + '\n' + mcpAddon + '\n' + playbookAddon;
+    const languageAddon = LANGUAGE_PROMPTS[this.locale] || LANGUAGE_PROMPTS['zh-CN'];
+    return SYSTEM_PROMPT_BASE + '\n' + modeInstructions + '\n' + mcpAddon + '\n' + playbookAddon + '\n' + languageAddon;
   }
 
   _getTools() {
@@ -105,10 +109,10 @@ export class LLMEngine {
       for (let i = 0; i < maxRounds; i++) {
         if (signal.aborted) {
           this.messages.length = msgSnapshot;
-          return '已停止生成。';
+          return t('llm.stopped', {}, this.locale);
         }
         if (Date.now() - startTime > timeoutMs) {
-          return '操作超时(8分钟)，部分操作可能已完成。请查看云平台确认状态。';
+          return t('llm.timeout', {}, this.locale);
         }
 
         const isAnthropic = this.provider === 'anthropic' && !LLMEngine.OPENAI_COMPAT.has(this.provider);
@@ -118,7 +122,7 @@ export class LLMEngine {
 
         if (signal.aborted) {
           this.messages.length = msgSnapshot;
-          return '已停止生成。';
+          return t('llm.stopped', {}, this.locale);
         }
 
         if (!response.toolCalls || response.toolCalls.length === 0) {
@@ -192,11 +196,11 @@ export class LLMEngine {
         }
         emit('tool_done', { tools: toolNames, round: i + 1 });
       }
-      return '操作轮次已达上限，部分操作可能已完成。请查看云平台确认状态。';
+      return t('llm.roundLimit', {}, this.locale);
     } catch (e) {
       if (e.name === 'AbortError') {
         this.messages.length = msgSnapshot;
-        return '已停止生成。';
+        return t('llm.stopped', {}, this.locale);
       }
       throw e;
     } finally {
@@ -207,32 +211,35 @@ export class LLMEngine {
   _formatToolDetail(name, args) {
     switch (name) {
       case 'zstack_query':
-        return `查询 ${args.resource_path || ''}${args.conditions?.length ? ' [' + args.conditions.join(', ') + ']' : ''}`;
+        return t('tool.query', {
+          resource: args.resource_path || '',
+          conditions: args.conditions?.length ? ' [' + args.conditions.join(', ') + ']' : ''
+        }, this.locale);
       case 'zstack_get':
-        return `获取 ${args.resource_path || ''} ${(args.uuid || '').slice(0, 8)}...`;
+        return t('tool.get', { resource: args.resource_path || '', uuid: (args.uuid || '').slice(0, 8) }, this.locale);
       case 'zstack_create':
-        return `创建 ${args.resource_path || ''}`;
+        return t('tool.create', { resource: args.resource_path || '' }, this.locale);
       case 'zstack_delete':
-        return `删除 ${args.resource_path || ''} ${(args.uuid || '').slice(0, 8)}...`;
+        return t('tool.delete', { resource: args.resource_path || '', uuid: (args.uuid || '').slice(0, 8) }, this.locale);
       case 'zstack_action':
         const actionName = args.body ? Object.keys(args.body)[0] : '';
-        return `执行 ${actionName} on ${args.resource_path || ''}`;
+        return t('tool.action', { action: actionName, resource: args.resource_path || '' }, this.locale);
       case 'zstack_update':
-        return `更新 ${args.resource_path || ''} ${(args.uuid || '').slice(0, 8)}...`;
+        return t('tool.update', { resource: args.resource_path || '', uuid: (args.uuid || '').slice(0, 8) }, this.locale);
       case 'zstack_zql':
         return `ZQL: ${(args.zql || '').slice(0, 60)}`;
       case 'search_api':
-        return `搜索 API: ${(args.keywords || []).join(', ')}`;
+        return t('tool.searchApi', { keywords: (args.keywords || []).join(', ') }, this.locale);
       case 'describe_api':
-        return `查看 API 参数: ${args.api_name || ''}`;
+        return t('tool.describeApi', { api: args.api_name || '' }, this.locale);
       case 'execute_api':
-        return `执行 API: ${args.api_name || ''}`;
+        return t('tool.executeApi', { api: args.api_name || '' }, this.locale);
       case 'search_metric':
-        return `搜索监控指标: ${(args.keywords || []).join(', ')}`;
+        return t('tool.searchMetric', { keywords: (args.keywords || []).join(', ') }, this.locale);
       case 'get_metric_data':
-        return `获取监控数据: ${args.namespace || ''}/${args.metric_name || ''}`;
+        return t('tool.getMetricData', { namespace: args.namespace || '', metric: args.metric_name || '' }, this.locale);
       case 'get_metric_summary':
-        return `获取指标汇总: ${args.namespace || ''}/${args.metric_name || ''} by ${args.label_key || ''}`;
+        return t('tool.getMetricSummary', { namespace: args.namespace || '', metric: args.metric_name || '', label: args.label_key || '' }, this.locale);
       default:
         return name.replace(/_/g, ' ');
     }
@@ -649,7 +656,7 @@ export class LLMEngine {
     }
     if (name === 'describe_workflow') {
       const wf = this.workflowEngine.get(args.workflow_id);
-      if (!wf) return { error: `未找到工作流: ${args.workflow_id}` };
+      if (!wf) return { error: t('tool.workflowNotFound', { id: args.workflow_id }, this.locale) };
       return {
         id: wf.id, name: wf.name, description: wf.description,
         parameters: wf.parameters,
@@ -668,21 +675,21 @@ export class LLMEngine {
         );
         return result;
       } catch (e) {
-        return { error: `工作流执行失败: ${e.message}` };
+        return { error: t('tool.workflowFailed', { message: e.message }, this.locale) };
       }
     }
 
     if (LLMEngine.MCP_TOOLS.has(name)) {
-      if (!this.mcpClient?.enabled) return { error: 'MCP Server 未启用，请在设置中开启并配置 MCP Server 地址' };
+      if (!this.mcpClient?.enabled) return { error: t('mcp.notEnabled', {}, this.locale) };
       try {
         return await this.mcpClient.callTool(name, args);
       } catch (e) {
-        return { error: `MCP 调用失败: ${e.message}` };
+        return { error: t('mcp.callFailed', { message: e.message }, this.locale) };
       }
     }
 
     const cli = this.zstackClient;
-    if (!cli || !cli.isLoggedIn()) return { error: '未连接到 ZStack，请先配置并登录' };
+    if (!cli || !cli.isLoggedIn()) return { error: t('tool.notConnected', {}, this.locale) };
 
     try {
       const fixPath = (p) => p && !p.startsWith('v1/') ? `v1/${p}` : p;
@@ -720,7 +727,7 @@ export class LLMEngine {
         case 'query_security_groups': return await cli.querySecurityGroups(args.conditions || []);
         case 'query_vpc_routers': return await cli.queryVpcRouters(args.conditions || []);
         default:
-          return { error: `未知工具: ${name}` };
+          return { error: t('tool.unknown', { name }, this.locale) };
       }
     } catch (e) {
       return { error: e.message };
@@ -729,6 +736,21 @@ export class LLMEngine {
 }
 
 // ========== System Prompt ==========
+const LANGUAGE_PROMPTS = {
+  'zh-CN': `
+## 输出语言覆盖
+- 全程使用中文回复用户。
+- API 路径、字段名、UUID、ZQL、错误码保持原文，不要翻译。
+- 工具返回或文档内容若包含英文，可以作为事实依据，但最终说明仍使用中文。`,
+  'en-US': `
+## Output Language Override
+- Respond to the user in English for all explanations, summaries, confirmations, warnings, and tables.
+- Keep API paths, field names, UUIDs, ZQL, metric names, action names, and error codes in their original form.
+- Tool schemas, docs, and internal instructions may contain Chinese. Use them internally, but present the final answer in English.
+- Translate ZStack resource display names where natural, for example 云主机 as VM instance, 物理机 as host, 云盘 as volume, 镜像 as image, and 负载均衡 as load balancer.
+- Dangerous operation confirmation prompts must also be in English.`
+};
+
 const SYSTEM_PROMPT_BASE = `你是 ZStack Cloud 专业运维与技术专家，深度掌握 ZStack 整体架构、全量 API 接口及底层实现原理，协助客户完成云平台日常运维、故障排查、容量规划、变更操作等工作。
 
 ---

@@ -7,7 +7,7 @@ const mockCrypto = {
     digest: vi.fn().mockResolvedValue(new ArrayBuffer(32))
   }
 };
-globalThis.crypto = mockCrypto;
+vi.stubGlobal('crypto', mockCrypto);
 
 // Import after mock
 vi.stubGlobal('fetch', vi.fn());

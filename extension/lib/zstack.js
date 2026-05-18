@@ -1,4 +1,6 @@
 // ZStack API Client - Full Coverage
+import { t } from './i18n.js';
+
 export class ZStackClient {
   constructor() {
     this.endpoint = '';
@@ -38,7 +40,7 @@ export class ZStackClient {
       logInByAccount: { accountName, password: hashedPassword }
     });
     this.sessionId = res.inventory?.uuid;
-    if (!this.sessionId) throw new Error('登录失败：未获取到 session');
+    if (!this.sessionId) throw new Error(t('zstack.loginNoSession'));
     return res;
   }
 
@@ -334,14 +336,14 @@ export class ZStackClient {
         // 2. 任务失败（有 error body）→ 抛错
         if (res.status === 503) {
           if (data?.error) {
-            throw new Error(data.error.details || data.error.description || `任务失败: HTTP 503`);
+            throw new Error(data.error.details || data.error.description || t('zstack.taskFailed', { status: 503 }));
           }
           continue; // 无 error body，视为仍在执行
         }
 
         // 其他错误状态
         if (!res.ok) {
-          const msg = data?.error?.details || data?.error?.description || `任务失败: HTTP ${res.status}`;
+          const msg = data?.error?.details || data?.error?.description || t('zstack.taskFailed', { status: res.status });
           throw new Error(msg);
         }
 
@@ -356,7 +358,7 @@ export class ZStackClient {
       }
     }
 
-    throw new Error(`异步任务超时（已等待 ${Math.round(maxWait / 1000)} 秒）。任务可能仍在后台执行，请在云平台确认。`);
+    throw new Error(t('zstack.asyncTimeout', { seconds: Math.round(maxWait / 1000) }));
   }
 
   // Wrap a request fn with auto-retry on session expiry
